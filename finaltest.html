@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Asteroid Impact Simulation</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  body { margin:0; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background-color: #f0f2f5; }
+  #app { display:grid; grid-template-columns: 380px 1fr; height:100vh; gap:12px; padding:12px; box-sizing:border-box; }
+  .panel { background:#fff; border-radius:8px; padding:16px; box-shadow:0 4px 12px rgba(0,0,0,0.08); overflow-y:auto; }
+  h2 { margin:0 0 12px 0; font-size:20px; color: #1e293b; }
+  h3 { margin:16px 0 8px 0; font-size:16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;}
+  label { display:block; margin-top:10px; font-size:14px; color:#334155; font-weight: 500; }
+  input[type="number"], input[type="text"], select { width:100%; padding:8px 10px; margin-top:6px; box-sizing:border-box; border: 1px solid #cbd5e1; border-radius: 6px; background-color: #f8fafc; }
+  input:focus { outline: 2px solid #3b82f6; border-color: transparent; }
+  .btn { display:inline-block; width: 100%; text-align: center; padding:10px 12px; border-radius:6px; margin-top:16px; cursor:pointer; border:0; background:#2563eb; color:#fff; font-weight: 600; font-size: 15px; transition: background-color 0.2s; }
+  .btn:hover { background: #1d4ed8; }
+  .btn.secondary { background:#475569; color:#fff; }
+  .btn.secondary:hover { background: #334155; }
+  #map { width:100%; height:100%; border-radius:8px; }
+  .small { font-size:12px; color:#475569; margin-top:8px; }
+  .stat { background:#f8fafc; padding:12px; border-radius:8px; margin-top:12px; border: 1px solid #e2e8f0; }
+  .stat div { margin-bottom: 6px; font-size: 14px; }
+  .stat span { font-weight: 600; color: #0f172a; float: right; }
+  .danger { color:#b91c1c; font-weight:600; }
+  .footer-note { font-size:12px; color:#64748b; margin-top:16px; text-align: center; }
+  #simulationStatus { margin-top: 10px; font-weight: 500; text-align: center; padding: 8px; border-radius: 6px; }
+  .status-running { background-color: #fefce8; color: #a16207; }
+  .status-complete { background-color: #f0fdf4; color: #166534; }
+  .status-error { background-color: #fef2f2; color: #991b1b; }
+
+  @media (max-width: 800px) {
+    #app { grid-template-columns: 1fr; height: auto; }
+    #mapPanel { height: 60vh; min-height: 400px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="panel" id="controls">
+    <h2>Asteroid Trajectory & Impact Simulator</h2>
+
+    <h3>Asteroid Properties</h3>
+    <label>Diameter (m)
+      <input id="diameter" type="number" value="20" min="0.1" step="0.1" />
+    </label>
+
+    <label>Density (kg/m³)
+      <input id="density" type="number" value="3000" min="100" step="10" />
+    </label>
+    
+    <label>Drag Coefficient (C<sub>d</sub>)
+      <input id="dragCoefficient" type="number" value="2.0" min="0.1" step="0.1" />
+    </label>
+
+    <h3>Atmospheric Entry Parameters</h3>
+    <label>Entry Velocity (km/s)
+      <input id="velocity" type="number" value="20" min="11" step="0.1" />
+    </label>
+
+    <label>Entry Angle (degrees from horizontal)
+      <input id="angle" type="number" value="45" min="1" max="90" step="1" />
+    </label>
+    <div class="small">Angle at which the asteroid enters the atmosphere (90° is straight down).</div>
+
+    <button id="calculateImpactBtn" class="btn">Calculate Impact & Simulate Effects</button>
+    <div id="simulationStatus"></div>
+
+        <h3>Fetch from NASA NEO (optional)</h3>
+    <label>NASA API key
+      <input id="nasaKey" type="text" placeholder="DEMO_KEY or your key" />
+    </label>
+    <label>NEO (NASA) id
+      <input id="neoId" type="text" placeholder="e.g., 3542519" />
+    </label>
+    <button id="fetchNeoBtn" class="btn">Fetch NEO</button>
+    <div id="fetchStatus" class="small"></div>
+
+
+    <hr style="margin:20px 0;" />
+
+    <h3>Impact Results</h3>
+    <label>Impact Location (Lat, Lng)
+      <input id="locationText" type="text" placeholder="Run simulation to find location" readonly />
+    </label>
+
+    <div class="stat" id="results">
+      <div>Mass: <span id="massKg">—</span></div>
+      <div>Impact Energy: <span id="energyMt">—</span> Mt TNT</div>
+      <hr style="margin: 8px 0; border-color: #e2e8f0;">
+      <div>Crater Diameter: <span id="crater">—</span></div>
+      <div>Severe Blast Radius: <span id="severe">—</span></div>
+      <div>Moderate Blast Radius: <span id="moderate">—</span></div>
+      <div>Light Blast Radius: <span id="light">—</span></div>
+    </div>
+
+    <div class="footer-note">
+      <strong>Disclaimer:</strong> This tool is for educational and research purposes.
+    </div>
+  </div>
+
+  <div class="panel" id="mapPanel" style="padding:8px;">
+    <div id="map"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// --- DOM Elements ---
+const diameterEl = document.getElementById('diameter');
+const densityEl = document.getElementById('density');
+const velocityEl = document.getElementById('velocity');
+const angleEl = document.getElementById('angle');
+const dragCoefficientEl = document.getElementById('dragCoefficient');
+const locationText = document.getElementById('locationText');
+const simulationStatus = document.getElementById('simulationStatus');
+
+const massKgEl = document.getElementById('massKg');
+const energyMtEl = document.getElementById('energyMt');
+const craterEl = document.getElementById('crater');
+const severeEl = document.getElementById('severe');
+const moderateEl = document.getElementById('moderate');
+const lightEl = document.getElementById('light');
+const fetchNeoBtn = document.getElementById('fetchNeoBtn');
+const nasaKeyEl = document.getElementById('nasaKey');
+const neoIdEl = document.getElementById('neoId');
+const fetchStatus = document.getElementById('fetchStatus');
+
+const calculateImpactBtn = document.getElementById('calculateImpactBtn');
+
+// --- Map Initialization ---
+let map = L.map('map', { worldCopyJump: true }).setView([20, 0], 2);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  maxZoom: 18
+}).addTo(map);
+
+let impactMarker = null;
+let effectLayers = L.layerGroup().addTo(map);
+let trajectoryLine = null;
+let lastImpact = null;
+
+// --- Main Simulation Trigger ---
+calculateImpactBtn.addEventListener('click', async () => {
+    // This function now orchestrates the entire process
+    setStatus('Running trajectory simulation...', 'running');
+    
+    // Use setTimeout to allow the UI to update before the heavy calculation begins
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    try {
+        const result = await calculateTrajectoryAndImpact();
+        if (result) {
+            const { impactLatLng, finalVelocity, trajectoryPoints } = result;
+            
+            setStatus(`Impact found! Final Velocity: ${(finalVelocity / 1000).toFixed(2)} km/s`, 'complete');
+            
+            // Update UI with impact location
+            lastImpact = impactLatLng;
+            locationText.value = `${impactLatLng.lat.toFixed(5)}, ${impactLatLng.lng.toFixed(5)}`;
+            
+            // Place marker and render effects on map
+            placeImpactMarker(impactLatLng);
+            renderEffects(finalVelocity); // Pass final velocity to effects calculation
+            drawTrajectory(trajectoryPoints);
+
+            map.setView(impactLatLng, 5);
+        }
+    } catch (error) {
+        setStatus(error.message, 'error');
+        console.error(error);
+    }
+});
+
+
+// =================================================================================
+// SECTION 1: TRAJECTORY CALCULATION (Translated and Corrected from Python)
+// =================================================================================
+
+// --- Physics Constants (in SI units) ---
+const G = 6.67430e-11;      // Gravitational constant
+const M_EARTH = 5.972e24;   // Mass of Earth (kg)
+const R_EARTH = 6.371e6;    // Average radius of Earth (m)
+const RHO0 = 1.225;         // Air density at sea level (kg/m^3)
+const H_SCALE = 8500;       // Atmospheric scale height (m)
+
+// --- Vector Math Helpers ---
+const vec = {
+    norm: (v) => Math.sqrt(v[0]**2 + v[1]**2 + v[2]**2),
+    add: (v1, v2) => [v1[0] + v2[0], v1[1] + v2[1], v1[2] + v2[2]],
+    scale: (v, s) => [v[0] * s, v[1] * s, v[2] * s],
+};
+
+/**
+ * Calculates the total acceleration (gravity + drag) on the asteroid.
+ * This is the core of the physics model.
+ * @param {number[]} pos - 3D position vector [x, y, z] (m)
+ * @param {number[]} vel - 3D velocity vector [vx, vy, vz] (m/s)
+ * @param {number} mass - Mass of the asteroid (kg)
+ * @param {number} area - Cross-sectional area (m^2)
+ * @param {number} cD - Drag coefficient
+ * @returns {number[]} - 3D acceleration vector [ax, ay, az] (m/s^2)
+ */
+function acceleration(pos, vel, mass, area, cD) {
+    const r_norm = vec.norm(pos);
+    const h = r_norm - R_EARTH;
+
+    // 1. Gravitational Acceleration (pulls towards the center of the Earth)
+    const a_grav_mag = -G * M_EARTH / r_norm**2;
+    const pos_unit_vec = vec.scale(pos, 1 / r_norm);
+    const a_grav = vec.scale(pos_unit_vec, a_grav_mag);
+
+    // 2. Drag Acceleration (opposes velocity, only significant in atmosphere)
+    let a_drag = [0, 0, 0];
+    if (h < 120000 && mass > 0) { // Only calculate drag below 120km altitude
+        const rho = RHO0 * Math.exp(-h / H_SCALE);
+        const v_norm = vec.norm(vel);
+        if (v_norm > 1e-6) {
+            const drag_force_mag = 0.5 * rho * v_norm**2 * area * cD;
+            const drag_accel_mag = drag_force_mag / mass;
+            const vel_unit_vec = vec.scale(vel, 1 / v_norm);
+            a_drag = vec.scale(vel_unit_vec, -drag_accel_mag); // Opposite direction to velocity
+        }
+    }
+
+    return vec.add(a_grav, a_drag);
+}
+
+/**
+ * Simulates the asteroid's trajectory using the 4th-Order Runge-Kutta (RK4) method.
+ * @returns {Promise<object|null>} An object with impact details or null if no impact.
+ */
+function calculateTrajectoryAndImpact() {
+    return new Promise((resolve, reject) => {
+        // --- Get Inputs from UI ---
+        const diameter = parseFloat(diameterEl.value);
+        const density = parseFloat(densityEl.value);
+        const entry_vel_kms = parseFloat(velocityEl.value);
+        const entry_angle_deg = parseFloat(angleEl.value);
+        const cD = parseFloat(dragCoefficientEl.value);
+
+        // --- Calculate Mass and Area ---
+        const radius = diameter / 2;
+        const mass = density * (4/3) * Math.PI * radius**3;
+        const area = Math.PI * radius**2;
+
+        // --- Set Initial Conditions for Simulation ---
+        const entry_altitude = 120000; // Start simulation at 120 km altitude
+        let pos = [R_EARTH + entry_altitude, 0, 0]; // Start on x-axis, above equator at 0 longitude
+        
+        const v_mag = entry_vel_kms * 1000;
+        const angle_rad = (Math.PI / 180) * entry_angle_deg;
+        
+        // Velocity vector based on entry angle relative to local horizontal
+        // Local horizontal at (R, 0, 0) is the y-axis. Local vertical is the -x axis.
+        let vel = [
+            -v_mag * Math.sin(angle_rad), // x-component (towards Earth)
+             v_mag * Math.cos(angle_rad), // y-component (along horizontal)
+             0                            // z-component (equatorial trajectory)
+        ];
+
+        // --- RK4 Integration Loop ---
+        const dt = 1.0; // Time step in seconds. Smaller is more accurate but slower.
+        const max_steps = 5000;
+        let trajectoryPoints = [];
+
+        for (let step = 0; step < max_steps; step++) {
+            const r_norm = vec.norm(pos);
+            if (r_norm <= R_EARTH) {
+                // Impact detected!
+                const lon_rad = Math.atan2(pos[1], pos[0]);
+                const lat_rad = Math.asin(pos[2] / r_norm);
+
+                resolve({
+                    impactLatLng: L.latLng(lat_rad * 180 / Math.PI, lon_rad * 180 / Math.PI),
+                    finalVelocity: vec.norm(vel),
+                    mass: mass,
+                    trajectoryPoints: trajectoryPoints
+                });
+                return;
+            }
+
+            // Store point for trajectory line (every few steps to keep it light)
+            if (step % 5 === 0) {
+                const lon = Math.atan2(pos[1], pos[0]) * 180 / Math.PI;
+                const lat = Math.asin(pos[2] / vec.norm(pos)) * 180 / Math.PI;
+                trajectoryPoints.push([lat, lon]);
+            }
+
+            // RK4 Steps
+            const k1v = vec.scale(acceleration(pos, vel, mass, area, cD), dt);
+            const k1x = vec.scale(vel, dt);
+
+            const k2v = vec.scale(acceleration(vec.add(pos, vec.scale(k1x, 0.5)), vec.add(vel, vec.scale(k1v, 0.5)), mass, area, cD), dt);
+            const k2x = vec.scale(vec.add(vel, vec.scale(k1v, 0.5)), dt);
+
+            const k3v = vec.scale(acceleration(vec.add(pos, vec.scale(k2x, 0.5)), vec.add(vel, vec.scale(k2v, 0.5)), mass, area, cD), dt);
+            const k3x = vec.scale(vec.add(vel, vec.scale(k2v, 0.5)), dt);
+
+            const k4v = vec.scale(acceleration(vec.add(pos, k3x), vec.add(vel, k3v), mass, area, cD), dt);
+            const k4x = vec.scale(vec.add(vel, k3v), dt);
+
+            // Update velocity and position
+            const v_change = vec.scale(vec.add(k1v, vec.add(vec.scale(k2v, 2), vec.add(vec.scale(k3v, 2), k4v))), 1/6);
+            vel = vec.add(vel, v_change);
+
+            const pos_change = vec.scale(vec.add(k1x, vec.add(vec.scale(k2x, 2), vec.add(vec.scale(k3x, 2), k4x))), 1/6);
+            pos = vec.add(pos, pos_change);
+        }
+
+        reject(new Error('Simulation timed out. Asteroid may have skipped the atmosphere or burned up.'));
+    });
+}
+
+
+// =================================================================================
+// SECTION 2: IMPACT EFFECTS VISUALIZATION (Adapted from original JS)
+// =================================================================================
+
+function placeImpactMarker(latlng) {
+  if (impactMarker) {
+    impactMarker.setLatLng(latlng);
+  } else {
+    impactMarker = L.marker(latlng, { draggable: false }).addTo(map);
+  }
+  impactMarker.bindPopup('Calculated Impact Point').openPopup();
+}
+
+function drawTrajectory(points) {
+    if (trajectoryLine) {
+        map.removeLayer(trajectoryLine);
+    }
+    if (points && points.length > 1) {
+        trajectoryLine = L.polyline(points, { color: 'cyan', weight: 3, opacity: 0.8 }).addTo(map);
+    }
+}
+
+/**
+ * Calculates and displays the impact effects on the map.
+ * @param {number} impactVelocity_ms - The final velocity at impact (m/s).
+ */
+function renderEffects(impactVelocity_ms) {
+  if (!lastImpact) {
+    alert('Calculate an impact point first.');
+    return;
+  }
+  const diameter = parseFloat(diameterEl.value);
+  const density = parseFloat(densityEl.value);
+
+  const radius = diameter / 2;
+  const mass = density * (4/3) * Math.PI * radius**3;
+
+  // Kinetic energy (J) using the FINAL impact velocity
+  const E = 0.5 * mass * impactVelocity_ms**2;
+
+  // Convert to megatons TNT (1 Mt TNT = 4.184e15 J)
+  const E_Mt = E / 4.184e15;
+
+  // --- Heuristic effect scaling ---
+  const cbrtY = Math.cbrt(Math.max(E_Mt, 1e-9));
+  const craterDiameter_km = 0.30 * cbrtY;
+  const severe_km = 0.5 * cbrtY;
+  const moderate_km = 1.2 * cbrtY;
+  const light_km = 2.5 * cbrtY;
+
+  // --- Update UI Text ---
+  massKgEl.innerText = formatNumber(mass, 2) + ' kg';
+  energyMtEl.innerText = E_Mt.toFixed(3);
+  craterEl.innerText = formatNumber(craterDiameter_km * 1000, 0) + ' m';
+  severeEl.innerText = formatNumber(severe_km, 3) + ' km';
+  moderateEl.innerText = formatNumber(moderate_km, 3) + ' km';
+  lightEl.innerText = formatNumber(light_km, 3) + ' km';
+
+  // --- Draw Circles on Map ---
+  effectLayers.clearLayers();
+  const crater_radius_m = (craterDiameter_km * 1000) / 2;
+  
+  // Crater (brown)
+  L.circle(lastImpact, { radius: crater_radius_m, color: '#8b5a2b', weight: 2, fillOpacity: 0.3 })
+    .bindPopup(`Crater: ~${(craterDiameter_km).toFixed(2)} km diameter`).addTo(effectLayers);
+
+  // Severe (red)
+  L.circle(lastImpact, { radius: severe_km * 1000, color:'#b91c1c', weight: 1.5, fillOpacity: 0.15 })
+    .bindPopup(`Severe Damage: ~${severe_km.toFixed(2)} km radius`).addTo(effectLayers);
+
+  // Moderate (orange)
+  L.circle(lastImpact, { radius: moderate_km * 1000, color:'#f97316', weight: 1.2, fillOpacity: 0.12 })
+    .bindPopup(`Moderate Damage: ~${moderate_km.toFixed(2)} km radius`).addTo(effectLayers);
+
+  // Light (yellow)
+  L.circle(lastImpact, { radius: light_km * 1000, color:'#fbbf24', weight: 1, fillOpacity: 0.1 })
+    .bindPopup(`Light Damage: ~${light_km.toFixed(2)} km radius`).addTo(effectLayers);
+}
+
+// --- Utility Functions ---
+function setStatus(message, type) {
+    simulationStatus.textContent = message;
+    simulationStatus.className = `status-${type}`;
+}
+
+// Fetch NEO from NASA NeoWs lookup (optional)
+fetchNeoBtn.addEventListener('click', async () => {
+  const key = nasaKeyEl.value.trim() || 'DEMO_KEY';
+  const neoId = neoIdEl.value.trim();
+  if (!neoId) { alert('Enter a NASA NEO id (lookup endpoint argument).'); return; }
+  fetchStatus.innerText = 'Fetching...';
+  try {
+    const url = `https://api.nasa.gov/neo/rest/v1/neo/${encodeURIComponent(neoId)}?api_key=${encodeURIComponent(key)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+
+    const diam_min = data.estimated_diameter?.meters?.estimated_diameter_min;
+    const diam_max = data.estimated_diameter?.meters?.estimated_diameter_max;
+    const diam = diam_max || diam_min || null;
+    const vel_kms = parseFloat(data.close_approach_data?.[0]?.relative_velocity?.kilometers_per_second);
+
+    if (diam !== null && !Number.isNaN(diam)) diameterEl.value = diam;
+    if (!Number.isNaN(vel_kms)) velocityEl.value = vel_kms;
+
+    fetchStatus.innerText = 'Fetched: ' + (data.name || neoId);
+  } catch (err) {
+    fetchStatus.innerText = 'Fetch failed: ' + err.message;
+  }
+});
+
+function formatNumber(x, digits=2) {
+  if (x === null || x === undefined) return '—';
+  if (x === 0) return '0';
+  const abs = Math.abs(x);
+  if (abs >= 1e9) return (x/1e9).toFixed(digits)+' B';
+  if (abs >= 1e6) return (x/1e6).toFixed(digits)+' M';
+  if (abs >= 1e3) return (x/1e3).toFixed(digits)+' k';
+  if (abs < 1 && abs > 0) return x.toFixed(Math.max(digits, 3));
+  return x.toFixed(digits);
+}
+
+</script>
+</body>
+</html>
