@@ -16,3 +16,6 @@ visualization. This project directly addresses the challenge by
 transforming complex scientific data into an engaging
 decision-support tool, bridging the gap between data
 analysis, education, and planetary defense preparedness.
+
+
+TO RUN THE WEBPAGE DOWNLOAD THE HTML FILE AND RUN IT
